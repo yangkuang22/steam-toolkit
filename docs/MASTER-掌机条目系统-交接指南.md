@@ -196,6 +196,8 @@ journalctl --user -u steam-launcher.service -b | grep -i vapor
 |---|---|---|
 | `[runtime] log_level` | `warn` | **默认应该是 warn**。设 `info`/`debug` 会产生 70 行/秒的报文日志，几分钟就几 MB |
 | `[runtime] patterns_url` | `""` | 置空：本机连不上 raw.githubusercontent，留着只会启动时白等并打 WARN |
+| `[toast] enabled` | `false` | **必须关**：开机通知会让主菜单挂载陷入循环，导致 logo 转数分钟（见 §8.7） |
+| `[toast] init` | `false` | 同上 |
 | `[apps.shared] enabled` | `true` | 家庭共享并发游玩解锁 |
 | `[cloud] backend` | `disabled` | 云存档交给 Steam 原生；需要云存档同步时改 `local`/`cumulus` |
 | `[ticket] cache` | `disk` | 票据缓存到磁盘 |
@@ -292,6 +294,32 @@ top -H -p $(pgrep -f 'steamrt64/steam ' | head -1)
 本次实测：模块空闲 CPU ≈ 2.6%（单核百分比），日志 ≈ 0.3 行/秒；若日志明显更快，就是 `log_level` 被改回 info/debug 了。
 
 ---
+
+### 8.7 开机后 Steam logo 转很久（2026-12-04 已定位：插件的开机通知）
+
+症状：进游戏模式后 logo 转数分钟才进主菜单。同期客户端日志里 `System startup time` 是正常的（17–32 秒），登录也正常（19 秒）。
+
+对照实验（同一台机器，2026-12-04）：
+
+| 配置 | 开机到主菜单 | 插件通知窗 | `Invalid browser dimensions 0x0` | X11 错误 |
+|---|---|---|---|---|
+| 插件开 + toast 开 | **6 分 24 秒** | 有（与菜单挂载同一秒） | 719 次 | 15 条 |
+| 插件关 | 秒进 | 无 | 5 次 | 15 条 |
+| 插件开 + toast 关 | **秒进** | 无 | 3 次 | 15 条 |
+
+注意：X11 `BadMatch / BadDrawable` 在**没有插件**时也一样出现（15 条），所以它不是原因，别再往图形层查。
+
+根因：插件的开机通知（`[toast] init = true`）会创建一个原生通知窗，正好撞上 Steam 主菜单视图的挂载，导致主菜单反复显示/隐藏（每 2–3 秒一次）无法收敛，数分钟后才停。
+
+处置（已实施）：
+
+```toml
+[toast]
+enabled = false
+init = false
+```
+
+代价：少一个"启动成功"提示，其它功能不受影响——处置后实测注入仍生效（启动时 201 次受控条目的票据请求、14 个 lua 全部加载）。若上游哪天修了，可以再打开。
 
 ## 9. 回滚 / 升级
 
