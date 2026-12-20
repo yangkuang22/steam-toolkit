@@ -36,11 +36,11 @@
 
 | 项 | 值 | 怎么查 |
 |---|---|---|
-| 系统 | SteamOS 3.9.5，`BUILD_ID=20261023.100` | `cat /etc/os-release` |
-| 客户端 | `steamrt64/steam`（64 位），build `1794536281` | `ps -eo args \| grep steamrt64` |
-| `steamclient.so` | SHA256 `dab8df0daa27ffa6594ef5d6bc8cf707f37990220628f1f249fb30f4d88ade91` | `sha256sum ~/.local/share/Steam/steamrt64/steamclient.so` |
-| 模块版本 | Vapor Forge `v0.2.0`（Rust，AGPL-3.0） | `bash ~/SteamUnlockOS/scripts/vf.sh status` |
-| 模块指纹 | i686 `2ffb57d28edc7b4df4cb30839cb031af` / x86_64 `cdd984eb0a3a9c4901a68c6624d51b31` | 同上 |
+| 系统 | SteamOS `BUILD_ID=20261208.2`（2026-12-16 更新，旧为 20261023.100） | `cat /etc/os-release` |
+| 客户端 | `steamrt64/steam`（64 位），build `1797451042`（2026-12-16 客户端，旧为 1794536281） | `ps -eo args \| grep steamrt64` / `webhelper --buildid=` |
+| `steamclient.so` | SHA256 `4df65bc625b14bdc14254bd9a7930d21a6df4e2c8fbd4e9b5f5a38e440cf1b54`（57.4 MB，旧为 dab8df0d…，53.6 MB） | `sha256sum ~/.local/share/Steam/steamrt64/steamclient.so` |
+| 模块版本 | Vapor Forge `v0.3.0`（Rust，AGPL-3.0；2026-12-18 发布，官方适配客户端 1797451042） | `bash ~/SteamUnlockOS/scripts/vf.sh status` |
+| 模块指纹 | i686 `13681cb89a772396d88bfb1529ee6b35`（10,053,492 B）/ x86_64 `a7067050a1080dc3fd64a8f5faa7a195`（11,625,776 B）；proton helper `c75cdaa4471719bac64f314a5f5c88cd` | 同上 |
 | 包装器指纹 | `ccb85302c528d477d382b7db3a1e8042`（两份相同） | `md5sum ~/.local/bin/steam ~/.local/share/SLSsteam/path/steam` |
 | 包装器备份 | `.pre-vf.bak`，md5 `f3bf83b134031f41365839df151a2d2f`（原 SLSsteam 版） | 回滚用 |
 | 配置文件 | `~/.config/vapor-forge/config.toml`（自动生成，5255 B 起） | — |
@@ -295,31 +295,47 @@ top -H -p $(pgrep -f 'steamrt64/steam ' | head -1)
 
 ---
 
-### 8.7 开机后 Steam logo 转很久（2026-12-04 已定位：插件的开机通知）
+### 8.7 开机后 SteamOS logo 转很久（未完全定位，有快捷键绕过）
 
-症状：进游戏模式后 logo 转数分钟才进主菜单。同期客户端日志里 `System startup time` 是正常的（17–32 秒），登录也正常（19 秒）。
+症状：进游戏模式后屏幕停在 SteamOS 启动动画（`/movies/steam_os_startup.webm`）上转很久才进主菜单。此时客户端自身日志是正常的（`System startup time` 6–32 秒、登录 10–19 秒、窗口已创建 1280x800）。
 
-对照实验（同一台机器，2026-12-04）：
+观测记录：
 
-| 配置 | 开机到主菜单 | 插件通知窗 | `Invalid browser dimensions 0x0` | X11 错误 |
-|---|---|---|---|---|
-| 插件开 + toast 开 | **6 分 24 秒** | 有（与菜单挂载同一秒） | 719 次 | 15 条 |
-| 插件关 | 秒进 | 无 | 5 次 | 15 条 |
-| 插件开 + toast 关 | **秒进** | 无 | 3 次 | 15 条 |
+| 日期 | 条件 | 屏幕停留 | 备注 |
+|---|---|---|---|
+| 12-04 | 插件开 + toast 开 | 6 分 24 秒 | 通知窗与菜单挂载同秒 |
+| 12-04 | 插件关 | 秒进 | 唯一一次无插件对照 |
+| 12-04 | 插件开 + toast 关 | 秒进 | 当时以为根治 |
+| 12-10 | 插件开 + toast 关 | 4 分 06 秒 | **toast 关也复现**；11:00:16 用户按 Steam 键，`onGlobalMenuButtonDown SP BPM_uid0` 同一秒主菜单出现 |
 
-注意：X11 `BadMatch / BadDrawable` 在**没有插件**时也一样出现（15 条），所以它不是原因，别再往图形层查。
+结论修正：开机通知只是其中一次刚好撞上的触发点，**不是唯一根因**；真正表现是“UI 早已就绪，但启动动画/首屏收尾事件没触发，等输入才继续”。X11 `BadMatch/BadDrawable` 在无插件时也出现，已排除。
 
-根因：插件的开机通知（`[toast] init = true`）会创建一个原生通知窗，正好撞上 Steam 主菜单视图的挂载，导致主菜单反复显示/隐藏（每 2–3 秒一次）无法收敛，数分钟后才停。
+现成绕过：**看到 logo 转超过 10 秒，按一下 Steam 键（或触摸屏幕）**，主菜单立即出现。`[toast] enabled/init` 保持 `false` 可减少一个触发面（若上游修了开机问题再考虑打开）。
 
-处置（已实施）：
+### 8.8 Steam 客户端更新后所有条目变购买（2026-12-20，模块版本太旧）
 
-```toml
-[toast]
-enabled = false
-init = false
+现象：SteamOS 更新到 `BUILD_ID=20261208.2`、Steam 客户端更新到 build `1797451042`（2026-12-16，`steamclient.so` 变为 57.4 MB / SHA256 `4df65bc6…`）后，所有添加的条目全部显示“购买”。
+
+日志（`~/.local/share/Steam/logs/console-linux.txt`）：
+
+```
+pattern match failed hook=CUser::CheckAppOwnership   pattern has no match
+pattern match failed hook=CUser::GetSubscribedApps   pattern has no match
+pattern match failed hook=BuildDepotDependency       pattern has no match
+pattern match failed hook=CCMConnection::RecvPkt     pattern has no match
+pattern semantic validation failed hook=CUser::MarkLicenseAsChanged error=missing added-state promotion
+pattern match failed hook=CUtlMemory::Grow           pattern has no match
+hook-install: some pkg0 functions not resolved, injection may be limited
+hook capability disabled capability=ownership policy=disable-feature reason=missing cm-interception, CUser::CheckAppOwnership, …
+hook capability disabled capability=package-injection policy=disable-feature reason=missing ownership, package callables
+hook capability disabled capability=depot-injection policy=disable-feature …
 ```
 
-代价：少一个"启动成功"提示，其它功能不受影响——处置后实测注入仍生效（启动时 201 次受控条目的票据请求、14 个 lua 全部加载）。若上游哪天修了，可以再打开。
+原因：v0.2.0 靠固定字节签名定位函数，新客户端代码变了 → 全部失配 → 模块按设计 fail-closed 关闭所有权/包注入/depot/清单能力。模块本身是加载成功的（`/proc/<pid>/maps` 里有映射），不是 ELF 架构问题。
+
+处置：升级到 **v0.3.0**（2026-12-18 发布）。上游说明：改为按二进制结构 + recipe 定位钩子目标，不再依赖固定字节签名；明确支持客户端 1797451042。同时 Lua 运行时从 LuaJIT 换成 Lua 5.4（`addappid`/`setmanifestid` 语义不变，现有脚本无需改动；LuaJIT 专属函数如 `unpack`/`loadstring`/`bit` 库需改用 `table.unpack`/`load`/位运算符）。v0.3.0 还带签名清单的在线热修与客户端内更新提示（热修地址需能访问 GitHub；本机 `raw.githubusercontent.com` 不通，`patterns_url` 保持置空）。
+
+本次安装指纹见 §1。`vf.sh upgrade` 已加固：下载/解压失败会中止且**不会**写版本号（之前失败时仍提示“已安装 v0.3.0”，是 bug，已修）。若掌机直连 GitHub 下载失败（curl SSL unexpected EOF），在电脑上下载 `vapor-forge-v0.3.0-linux.tar.gz` 后 scp 到掌机，手动解压把 `i686/` 与 `x86_64/` 下的 `libvapor_forge.so` 与 `libvapor_forge_proton_inject.so` 覆盖进 `~/.local/share/vapor-forge/`，再写 `VERSION`。装完需整机重启或至少重启 Steam。
 
 ## 9. 回滚 / 升级
 
@@ -339,9 +355,13 @@ rm -f ~/.SLSsteam-crash-count
 
 ```bash
 bash ~/SteamUnlockOS/scripts/vf.sh check-update   # 对比已装 vs 上游最新
-bash ~/SteamUnlockOS/scripts/vf.sh upgrade        # 下载 + 替换两个 .so + 记版本号
+bash ~/SteamUnlockOS/scripts/vf.sh upgrade        # 下载 + 校验 + 原子替换两个 .so + 写版本号
 # 整机重启
 ```
+
+`upgrade` 会先确认压缩包里 `i686/` 与 `x86_64/` 的 `libvapor_forge.so` 都存在才动手；下载/解压失败直接退出，不改现有模块、不写版本号。掌机直连 GitHub release 偶发 `curl: (56) OpenSSL SSL_read: unexpected eof`，脚本会自动重试 3 次；仍失败时按提示在电脑上下载 tar.gz 后 scp 过去手动安装（步骤见 §8.8）。
+
+**版本对应关系**：Steam 客户端一更新，先查 `vf.sh check-update`。客户端 1797451042 需要 v0.3.0 及以上；v0.2.0 只支持到 1794536281。升级后建议看 `console-linux.txt` 里是否还有 `pattern match failed`，正常应看到 `hook-install: config ready` 与各能力 ready。
 
 ### 9.3 重装工具链时的注意事项
 

@@ -53,15 +53,33 @@ case "${1:-status}" in
     url=$(curl -fsS -m 20 "$API" | grep -o '"browser_download_url": *"[^"]*linux.tar.gz"' | head -1 | cut -d'"' -f4)
     [ -n "${latest:-}" ] && [ -n "${url:-}" ] || { echo "查询失败"; exit 1; }
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-    echo "下载 $latest ..."; curl -fsSL -m 300 "$url" -o "$tmp/vf.tar.gz"
-    tar -xzf "$tmp/vf.tar.gz" -C "$tmp" --strip-components=1
+    echo "下载 $latest ..."
+    if ! curl -fsSL --retry 3 --retry-delay 2 -m 300 "$url" -o "$tmp/vf.tar.gz"; then
+      echo "✗ 下载失败（网络/SSL 问题）。可在电脑上下载该 tar.gz 后用 scp 传到掌机，手动解压安装（i686/ 与 x86_64/ 下的 libvapor_forge.so）。未改动现有模块。"
+      exit 1
+    fi
+    if ! tar -xzf "$tmp/vf.tar.gz" -C "$tmp" --strip-components=1; then
+      echo "✗ 解压失败。未改动现有模块。"
+      exit 1
+    fi
     for a in i686 x86_64; do
-      cp -f "$tmp/$a/libvapor_forge.so" "$LIB/$a/libvapor_forge.so"
-      cp -f "$tmp/$a/libvapor_forge_proton_inject.so" "$LIB/$a/libvapor_forge_proton_inject.so" 2>/dev/null || true
-      chmod 755 "$LIB/$a/"*.so
+      if [ ! -s "$tmp/$a/libvapor_forge.so" ]; then
+        echo "✗ 压缩包里缺少 $a/libvapor_forge.so，终止安装（未改动现有模块）"
+        exit 1
+      fi
+    done
+    for a in i686 x86_64; do
+      cp -f "$tmp/$a/libvapor_forge.so" "$LIB/$a/libvapor_forge.so.tmp"
+      chmod 755 "$LIB/$a/libvapor_forge.so.tmp"
+      mv -f "$LIB/$a/libvapor_forge.so.tmp" "$LIB/$a/libvapor_forge.so"
+      if [ -s "$tmp/$a/libvapor_forge_proton_inject.so" ]; then
+        cp -f "$tmp/$a/libvapor_forge_proton_inject.so" "$LIB/$a/libvapor_forge_proton_inject.so.tmp"
+        chmod 755 "$LIB/$a/libvapor_forge_proton_inject.so.tmp"
+        mv -f "$LIB/$a/libvapor_forge_proton_inject.so.tmp" "$LIB/$a/libvapor_forge_proton_inject.so"
+      fi
     done
     echo "$latest" > "$LIB/VERSION"
-    echo "已安装 $latest。请整机重启（或至少重启 Steam）。"
+    echo "已安装 $latest（新模块在下次启动 Steam 后生效）。请整机重启。"
     ;;
   *)
     echo "用法: $0 {status|rollback|check-update|upgrade}"; exit 2;;
